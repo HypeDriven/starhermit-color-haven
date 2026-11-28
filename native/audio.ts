@@ -46,7 +46,6 @@ export function loadSfx(): void {
     });
   }
   void load("ambience-studio").then((c) => { ambClip = c; });
-  void Promise.all(NOTE_FREQS.map(async (f) => { notes.set(f, await renderNote(f)); })).catch((e: unknown) => console.warn(`pad: ${String(e)}`));
 }
 
 let captionFn: ((text: string) => void) | null = null;
@@ -100,7 +99,17 @@ export function stopRound(): void {
 export function setMusicIntensity(x: number): void { intensity = Math.max(0, Math.min(1, x)); }
 
 /** Each frame once the mixer runs: the room tone and the pad's notes by mixer time. */
+let __bedsStarted = false;
+function startBeds(): void {
+  if (__bedsStarted) return;
+  __bedsStarted = true;
+  void (async () => {
+    void Promise.all(NOTE_FREQS.map(async (f) => { notes.set(f, await renderNote(f)); })).catch((e: unknown) => console.warn(`pad: ${String(e)}`));
+  })();
+}
+
 export function update(): void {
+  startBeds();
   if (context.state !== "running" || !inRound) return;
   const amb = ambClip;
   if (!ambStarted && amb) {
