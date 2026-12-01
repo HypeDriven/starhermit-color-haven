@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T07:00:59.406486+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-11-28T15:38:15.428321+00:00",
+    "coverArtUpdatedAt": "2026-12-01T19:06:31.145032+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-11-28T15:38:15.418246+00:00",
+      "deployedAt": "2026-12-01T19:06:31.131789+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.53.0",
+      "engineVersion": "1.55.0",
       "deployWarning": null
     },
     "description": "Fill numbered regions with matching colors to complete layered paper illustrations at your own pace.",
@@ -36,19 +36,19 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-11-28T15:38:15.748Z",
-  "sourceCommit": "571b0273282a9ab10596c371199a0a2124206462",
-  "bytesReceived": 2680082,
-  "archiveSha256": "a5c6725a88c268faa1d0b1899e76421af7c0b6b70da37d281f1315e11fa823f8",
+  "publishedAt": "2026-12-01T19:06:31.434Z",
+  "sourceCommit": "acea254699f7e485465ed9316f37d735d8444c12",
+  "bytesReceived": 2680059,
+  "archiveSha256": "bd9bc21a6262ef0416e19edc16797e7c22c6877610cb12ea219709d28af43a10",
   "indexSha256": "357064a0c3ae2ed9c7139dabe2182c9c2d5185d5631f9464138004e1cd9a60a5",
   "result": {
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 2680082,
+    "bytesReceived": 2680059,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.53.0",
+    "engineVersion": "1.55.0",
     "deployWarning": null
   },
   "liveVerification": {
