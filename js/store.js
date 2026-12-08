@@ -23,11 +23,13 @@
 
 import { ACHIEVEMENTS, journeyStages } from './content.js';
 import { GameSession } from './session.js';
+import { albumPiece, earlierPiece } from './album.js';
 
 export const SAVE_VERSION = 1;
 
 export function defaultProgress() {
-  return { v: 2, journey: {}, achievements: {}, dailyDays: [], gamesPlayed: 0, tutorialDone: false };
+  return { v: 2, journey: {}, achievements: {}, dailyDays: [], gamesPlayed: 0, tutorialDone: false,
+    pieces: /** @type {Record<string, import('./album.js').AlbumPiece>} */ ({}) };
 }
 
 /** A progress record with every field present and of the right type. */
@@ -38,6 +40,7 @@ export function normalizeProgress(p) {
   if (!out.journey || typeof out.journey !== 'object' || Array.isArray(out.journey)) out.journey = {};
   if (!out.achievements || typeof out.achievements !== 'object' || Array.isArray(out.achievements)) out.achievements = {};
   if (!Array.isArray(out.dailyDays)) out.dailyDays = [];
+  if (!out.pieces || typeof out.pieces !== 'object' || Array.isArray(out.pieces)) out.pieces = {};
   out.gamesPlayed = Number.isFinite(out.gamesPlayed) ? Math.max(0, Math.floor(out.gamesPlayed)) : 0;
   out.tutorialDone = !!out.tutorialDone;
   return out;
@@ -72,19 +75,21 @@ export function fromBrowserSave(text) {
  * larger finished count, a finished tutorial; this device's guest id.
  */
 export function mergeProgress(local, remote) {
-  const a = Object.assign(defaultProgress(), local || {});
-  const b = Object.assign(defaultProgress(), remote || {});
+  const a = normalizeProgress(local);
+  const b = normalizeProgress(remote);
   const journey = { ...b.journey };
   for (const [id, j] of Object.entries(a.journey)) {
     const o = journey[id];
     journey[id] = !o ? j : { best: Math.max(j.best || 0, o.best || 0), stars: Math.max(j.stars || 0, o.stars || 0) };
   }
   const achievements = { ...b.achievements };
+  const pieces = { ...b.pieces };
+  for (const [id, piece] of Object.entries(a.pieces)) pieces[id] = earlierPiece(pieces[id], piece);
   for (const [k, at] of Object.entries(a.achievements)) {
     achievements[k] = achievements[k] && String(achievements[k]) < String(at) ? achievements[k] : at;
   }
   return Object.assign({}, b, a, {
-    journey, achievements,
+    journey, achievements, pieces,
     dailyDays: [...new Set([...b.dailyDays, ...a.dailyDays])].sort(),
     gamesPlayed: Math.max(a.gamesPlayed || 0, b.gamesPlayed || 0),
     tutorialDone: !!(a.tutorialDone || b.tutorialDone),
@@ -92,13 +97,18 @@ export function mergeProgress(local, remote) {
 }
 
 /** Record a finished round; returns newly unlocked achievements. `nowIso` stamps unlocks. */
-export function recordCompletion(progress, { mode, level, state, scoreTotal, dateIso, nowIso }) {
+export function recordCompletion(progress, { mode, level, state, scoreTotal, dateIso, nowIso, cvdSafe = false }) {
   const before = new Set(Object.keys(progress.achievements));
   const stamp = nowIso || new Date().toISOString();
   const unlock = (key) => { if (!progress.achievements[key]) progress.achievements[key] = stamp; };
   progress.gamesPlayed += 1;
 
   if (state.terminalReason === 'completed') {
+    if (mode !== 'photo') {
+      const pieces = progress.pieces ??= {};
+      const key = `${level.id}@${level.w}x${level.h}`;
+      if (!Object.hasOwn(pieces, key)) pieces[key] = albumPiece(level, state.elapsedMs, stamp, cvdSafe);
+    }
     unlock('first_completion');
     if (state.invalid === 0 && state.hints === 0 && state.undos === 0) unlock('mechanic_mastery');
     if (level.tier >= 5) unlock('elder_complete');

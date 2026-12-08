@@ -8,6 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from '../js/store.js';
 import { generateLevel } from '../js/content.js';
+import { galleryLevel } from '../js/gallery.js';
+import { studioAlbums } from '../js/album.js';
 import { GameSession } from '../js/session.js';
 
 function memoryStore() {
@@ -84,6 +86,24 @@ test('a finished journey round records stars, best and achievements once', () =>
   assert.equal(map[1].unlocked, true);
   assert.equal(map[2].unlocked, false);
   assert.deepEqual(S.journeyProgressSummary(p), { total: 40, done: 1, stars: 3 });
+});
+
+test('Studio keeps the first finished painting, its hidden detail and legacy Journey pieces', () => {
+  const prior = { journey: { 'journey-1': { best: 900, stars: 3 } } };
+  const device = S.defaultProgress();
+  const level = galleryLevel('owl');
+  const state = { terminalReason: 'completed', invalid: 0, hints: 0, undos: 0, elapsedMs: 6200 };
+  S.recordCompletion(device, { mode: 'shelf', level, state, scoreTotal: 0, nowIso: '2026-12-02T12:00:00Z' });
+  S.recordCompletion(device, { mode: 'shelf', level, state: { ...state, elapsedMs: 4300 }, scoreTotal: 0, nowIso: '2026-12-02T13:00:00Z' });
+  S.recordCompletion(device, { mode: 'photo', level: { ...level, id: 'photo-test' }, state, scoreTotal: 0 });
+  const albums = studioAlbums(S.mergeProgress(prior, device));
+  assert.equal(albums.reduce((sum, album) => sum + album.pages.length, 0), 2);
+  const animals = albums.find((album) => album.subject === 'animals');
+  assert.equal(animals.elapsedMs, 6200);
+  assert.deepEqual(animals.pages[0].details, level.details);
+  assert.equal(animals.pages[0].regions, level.targets.join(''));
+  assert.equal(albums.find((album) => album !== animals).pages[0].elapsedMs, null);
+  assert.equal(Object.hasOwn(device.pieces, 'photo-test@12x12'), false);
 });
 
 test('the round snapshot survives and refuses finished or broken rounds', () => {

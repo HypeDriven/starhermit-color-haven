@@ -3,13 +3,13 @@
 **Status:** shipped; this document describes the game as it runs today.
 **Pitch:** a paint-by-numbers paper-art game — pick a numbered colour, fill every region that carries that number, and finish a layered paper illustration. No timer, no way to lose.
 **Genre:** relaxation / colouring puzzle. **Players:** 1 (asynchronous leaderboards). **Session:** 2–15 min per piece (tier-dependent).
-**Platforms:** a StarHermit engine script game (engine 1.55.0, host API 1.55, `engine.minor=55`): played natively by the StarHermit client and in browsers by the engine's web runtime from one package. **Rendering:** an orthographic paper board on `starhermit:scene` under an immediate-mode `starhermit:ui` shell.
+**Platforms:** a StarHermit engine script game (engine 1.59.0, host API 1.59, `engine.minor=59`): played natively by the StarHermit client and in browsers by the engine's web runtime from one package. **Rendering:** an orthographic paper board on `starhermit:scene` under an immediate-mode `starhermit:ui` shell.
 
 ## 1. File map
 
 | Path | Role |
 |---|---|
-| `starhermit.txt` | manifest: `engine.entry=native/main.ts`, `engine.version=1.55.0`, `engine.minor=55`, capabilities `platform,storage,clipboard`, `control.*` / `engine.gamepad.*` / `engine.group.*`, `server=score-script.js`, cover |
+| `starhermit.txt` | manifest: `engine.entry=native/main.ts`, `engine.version=1.59.0`, `engine.minor=59`, capabilities `platform,storage,clipboard`, `control.*` / `engine.gamepad.*` / `engine.group.*`, `server=score-script.js`, cover |
 | `native/main.ts` | entry: state machine, round lifecycle and snapshot, session events → sound/toast/announcement/board, Learn coach banner, input (actions, board taps, hover), results and leaderboard posting, lifecycle |
 | `native/screens.ts` | every screen, card, dialog and toast (`starhermit:ui`), layouts per window size, title petals, drawn glyphs |
 | `native/render.ts` | the paper board (`starhermit:scene`): table, frame, instanced tiles, number overlay canvas, focus ring, hover ghost, pigment puffs, motes, lights, post effects, picking |
@@ -87,11 +87,16 @@ All rules live in `js/rules.js`; nothing mutates state except `applyCommand`.
 | Learn | title *Learn*, first *Play*, Settings → Replay tutorial | three fixed Sprout lessons (`tutorial/1..3`, generators bands/sunrise/bloom) | hints + undo | no | `startLearn`, `startLesson`, `tutorial*` |
 | Journey | title *Journey* → 40-stage map, or *Play* once the tutorial is done | `journey/N`; tier = 1 + floor((N−1)/8) | stages 15/21/28/36 add a move limit (ceil(cells×1.15)); hints off from 23; undo off from 31; every 8th stage is Mastery (no hints, limit ceil(cells×1.1)) | no | `journeyStages`, `startJourneyStage` |
 | Daily | title *Daily* → setup card | `daily/YYYY-MM-DD` (UTC, by the platform's clock (`serverNow`), else the device's); tier = 2 + hash%4 | hints + undo, move limit ceil(cells×1.2) | yes, board `daily-<date>` | `dailyInfo`, `dailyLevel` |
+| Picture of the day | title *Picture of the day* | `picture-YYYY-MM-DD`, a distinct cut-paper layout each UTC day | unlimited moves, hints and undo | no | `pictureOfDay` |
+| Subject shelves | title *Subject shelves* | Nature, Rooms and Animals always open. Harvest opens in September and October, Winter in November through January (UTC). | unlimited moves, hints and undo. Some regions reveal a motif when painted. | no | `openShelves`, `galleryLevel` |
+| Photo to paper | title *Photo to paper* | PNG, JPEG or WebP from the device, downsampled to 24 cells on the long edge, with a maximum palette of 3–8 colors | unlimited moves, hints and undo | no | `choosePhoto`, `photoLevel` |
 | Practice | title *Practice* → tier select, hints/undo toggles | `practice/<time>` at chosen tier | as chosen | no | setup dialog |
 | Challenge | title *Challenge* → variant | `moves`: Thicket, limit ceil(cells×1.05), no hints · `speed`: Thicket, no undo · `elder`: Elder, no hints/undo | per variant | yes, `challenge-<variant>` | setup dialog |
 | Score chase | title *Score chase* → seed text + tier | `score/<seed>` | hints + undo | yes, `score-<seed>` | setup dialog |
 
 Journey unlocks sequentially (`journeyMap`); best score and stars per stage persist in the game's save. Achievements (`ACHIEVEMENTS`, `recordCompletion`): First Haven (first completion), Clean Hands (no slips/hints/undos), Three Dawns (daily on 3 distinct dates), Elder Artist (tier 5 completion), Long Road (25 journey stages). The title shows journey progress, today's daily tier, guest id and achievement count.
+
+Studio albums keep the finished picture, revealed details and first-clear time for each distinct piece. Each subject shows its picture count and total recorded coloring time. Older Journey completions appear with their reconstructed artwork. Imported photos and their finished sheets stay on the device.
 
 ## 6. Controls and interaction
 
@@ -103,13 +108,15 @@ Actions are declared in `starhermit.txt`; players rebind keys and pads in the ru
 | `fill` | Enter, Space | South (A) | tap a region (within 12 px and 500 ms) | fill the focused / tapped region with the selected colour |
 | `color1`…`color8` | 1–8 (and numpad) | — | tap a palette button | select that colour |
 | `color_prev` / `color_next` | Q / E | LB / RB | — | step to the previous / next colour with regions left (new for pads, which had no way to pick a colour) |
-| `undo` | U | West (X) | Undo button | lift the last player fill |
+| `undo` | U | West (X) | Undo button | lift the last player fill or bulk fill |
 | `hint` | H | North (Y) | Hint button | fill a region for −25 points |
-| `recenter` | C | right stick press | Re-center button | re-frame the board (it always fits; nothing pans) |
+| `recenter` | C | right stick press | Re-center button | fit the whole sheet and clear its pan |
 | `pause` | P | Start | Pause button | pause dialog |
 | `cancel` | Escape | East (B) | — | pause in a round; closes the innermost dialog (the pause dialog resumes) |
 
 The pointer's hover ghosts the region's colour (bright when it matches the selection). Wrong colour: the tile wobbles, a thud plays, a toast names the colour needed, an assertive announcement, a 60 ms vibration (haptics on). Game actions act only in a round with no dialog open; arrows and Enter clear UI focus so they steer the board, and Enter on a focused button activates that button instead. All dialogs and buttons work by keyboard, pad (UI navigation) and touch.
+
+Pinch around a point on the board to zoom up to 4×. A drag that starts on an unfilled region of the picked color paints every matching region it crosses, one ordinary fill command each, never counting a slip; a drag that starts anywhere else moves the zoomed sheet. Outside the lessons, finishing a color picks the next unfinished one, and Undo picks the lifted color again. Unfilled regions carry a faint tint of their color, so the picture can be glimpsed before it is painted. Finishing a color, and finishing the picture, sends a ripple of hopping tiles across the board (not with reduced motion). The three Learn lessons paint hand-drawn 8×8 pictures (a heart, a flower, a house). A clean run of fills climbs in pitch; a slip or an undo starts it over. The Subject shelves list shows a thumbnail of each finished picture beside its name. *Mark this number* outlines the selected color’s remaining regions, and *Next region* cycles through them without painting. *Fill this number* paints the remaining regions in one move in unrestricted Journey, Practice, shelves and photo rounds.
 
 ## 7. Screens and layout
 
@@ -199,7 +206,7 @@ Every control is a UI widget with a name (palette buttons: "Color N, name, K reg
 - The round clock starts with the round's first command (the first command's elapsed delta is 0), as before.
 - `replay(level, opts, commands, 0)` records no periodic hashes; no shipped caller passes 0.
 - The number overlay is part of the ambient-occlusion pass (the engine has no per-object AO exclusion); Ultra's paper sheen is not drawn.
-- The browser build's dev URL hooks (`?autostart=…`, `?screen=…`) and per-category graphics overrides are gone (the runtime's Options choose a graphics level; play scripts drive the screens).
+- Play scripts drive the screens. StarHermit Options owns Auto and Custom graphics, while the game supplies its level’s effect ceilings.
 
 <!-- regional-localization:start -->
 
@@ -211,9 +218,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 Cosmetic particle emitters use native GPU particles with automatic CPU fallback on devices or graphics tiers without GPU particle support.
 
-## Engine 1.55.0
+## Engine 1.59.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.59.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -230,3 +237,5 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
 On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+
+Engine 1.59.0 uses device-aware Auto graphics and a device-capped memory budget for shadows and postprocessing. Custom mode in StarHermit Options can lower the effects Color Haven requests. The game retains its title and low-level touch frame cap.

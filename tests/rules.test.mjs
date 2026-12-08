@@ -11,6 +11,8 @@ import {
   generateLevel, validateLevel, journeyStages, journeyLevel, dailyLevel,
   dailyInfo, tutorialLessons, paletteFor, CONTENT_VERSION, TIERS,
 } from '../js/content.js';
+import { galleryLevel, galleryPieces, openShelves, pictureOfDay } from '../js/gallery.js';
+import { photoLevel } from '../js/photo.js';
 
 let passed = 0, failed = 0;
 function ok(cond, name) {
@@ -63,6 +65,29 @@ const cmd = (type, extra = {}) => ({ id: cid(), type, elapsedMs: 100, ...extra }
   eq(paletteFor(lv1, true).length, lv1.paletteSize, 'cvd palette size matches');
 }
 
+{
+  const dates = [Date.UTC(2026, 9, 1), Date.UTC(2026, 11, 1), Date.UTC(2026, 6, 1)];
+  eq(openShelves(dates[0]).at(-1).id, 'harvest', 'October opens the Harvest shelf');
+  eq(openShelves(dates[1]).at(-1).id, 'winter', 'December opens the Winter shelf');
+  eq(openShelves(dates[2]).length, 3, 'July keeps the three regular subject shelves');
+  for (const shelf of [...openShelves(dates[0]), ...openShelves(dates[1]).filter((shelf) => shelf.id === 'winter')]) {
+    for (const { id } of galleryPieces(shelf.id)) {
+      const piece = galleryLevel(id);
+      ok(validateLevel(piece).ok && piece.paletteSize <= 8, 'valid shelf illustration: ' + id);
+      ok(Object.keys(piece.details).every((index) => Number(index) < piece.targets.length), 'hidden detail lies on the paper: ' + id);
+    }
+  }
+  const first = pictureOfDay(dates[1]), second = pictureOfDay(dates[1] + 86400000);
+  eq(galleryLevel(first.id).targets.join(''), first.targets.join(''), 'returning to a calendar illustration reconstructs the same board');
+  ok(first.id !== second.id && first.targets.join('') !== second.targets.join(''), 'UTC rollover gives a different calendar illustration');
+  ok(first.mechanics.moveLimit == null && dailyLevel(dates[1]).mechanics.moveLimit > 0, 'calendar art stays separate from ranked Daily');
+  const pixels = Uint8ClampedArray.from(Array.from({length: 32}, (_, i) => [i * 8, 255 - i * 8, i * 4, 255]).flat());
+  for (const limit of [3, 5, 8]) {
+    const photo = photoLevel(pixels, 8, 4, limit);
+    ok(validateLevel(photo).ok && photo.paletteSize === limit, 'photo yields an exact numbered palette of ' + limit);
+  }
+}
+
 /* ---------- basic play ---------- */
 const level = generateLevel({ id: 'play', seed: 'play/1', tier: 1 });
 const w = level.w;
@@ -75,6 +100,22 @@ function firstCellOf(lv, color, fills) {
 }
 
 {
+  const selected = applyCommand(createGame(level, { mode: 'practice' }), level, cmd('select', { color: 0 })).state;
+  const first = firstCellOf(level, 0);
+  const partial = applyCommand(selected, level, cmd('fill', { cell: first })).state;
+  const bulk = applyCommand(partial, level, cmd('fill-color'));
+  const remaining = listLegalActions(partial, level).fillableFor[0];
+  ok(bulk.ok && remaining > 1, 'bulk fill paints a group');
+  eq(bulk.state.filled, remaining + 1, 'bulk fill paints only the remaining matching regions');
+  eq(bulk.state.moves, 2, 'bulk fill adds one move');
+  const restored = applyCommand(deserialize(serialize(bulk.state)), level, cmd('undo'));
+  eq(JSON.stringify(restored.state.fills), JSON.stringify(partial.fills), 'one Undo after resuming restores the previous regions');
+  eq(applyCommand(restored.state, level, cmd('undo')).state.filled, 0, 'older individual entries still undo independently');
+  const limited = createGame(level, { mode: 'daily' });
+  eq(applyCommand(limited, level, cmd('fill-color')).error, ERR.BULK_FILL_UNAVAILABLE, 'bulk fill is unavailable in daily play');
+}
+
+{
   let st = createGame(level, { mode: 'practice' });
   eq(st.tick, 0, 'initial tick 0');
   eq(st.status, 'active', 'initial status active');
@@ -83,14 +124,15 @@ function firstCellOf(lv, color, fills) {
   ok(legal.selectable.every(Boolean), 'all colors selectable initially');
 
   // select
-  let r = applyCommand(st, level, cmd('select', { color: 0 }));
+  const selection = cmd('select', { color: 0 });
+  let r = applyCommand(st, level, selection);
   ok(r.ok, 'select accepted');
   st = r.state;
   eq(st.selected, 0, 'selected color 0');
   eq(st.tick, 1, 'tick increments');
 
   // duplicate id idempotent
-  const dup = applyCommand(st, level, { id: 'cmd-1', type: 'select', color: 1 });
+  const dup = applyCommand(st, level, { id: selection.id, type: 'select', color: 1 });
   ok(dup.ok && dup.state === st, 'duplicate command rejected idempotently');
 
   // wrong color fill → invalid

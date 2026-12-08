@@ -1,0 +1,60 @@
+# viewport 390x844@2
+until 650 Color Haven
+frames 30
+touch =Journey
+until 350 Every 8th stage is a mastery test
+frames 18
+touch =Stage 1, First Strokes
+until 350 Par time
+frames 190
+save 00-journey-board
+touch Color 1,
+frames 15
+touch =Next region
+frames 10
+save 01-next-without-mark
+touch =Mark this number
+frames 18
+save 01-marked-first-color
+touch =Mark this number
+frames 12
+save 01-mark-off
+touch =Mark this number
+frames 12
+touch =Next region
+frames 22
+save 02-next-region
+touch =Next region
+frames 22
+save 03-second-region
+touch 135 359
+until 120 =Color 1, Coral, 42 regions left
+touch Color 2,
+frames 18
+save 04-switched-color
+touch =Next region
+frames 22
+save 05-next-switched-region
+touch 135 264
+until 120 =Color 2, Amber, 6 regions left
+touch =Fill this number
+until 120 =Color 2, Amber, 0 regions left
+frames 26
+save 06-bulk-filled-color-two
+touch =Undo
+until 120 =Color 2, Amber, 6 regions left
+frames 30
+save 07-one-undo
+touch =Fill this number
+until 120 =Color 2, Amber, 0 regions left
+frames 16
+touch =Pause
+until 120 Paused
+touch =Leave round
+until 160 Continue
+frames 12
+touch Continue
+until 160 Resumed
+expect 13%
+frames 15
+save phone-resumed

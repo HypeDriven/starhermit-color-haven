@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { codeKeys, audit } from './i18n-common.mjs';
 import { TIERS, ACHIEVEMENTS, buildPalette, journeyStages, tutorialLessons } from '../js/content.js';
+import { galleryColorNames, galleryTitles } from '../js/gallery.js';
 
 const ROOT = new URL('../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
@@ -25,11 +26,15 @@ export function usedKeys() {
   for (const p of [...buildPalette(8, false), ...buildPalette(8, true)]) keys.add(p.name);
   for (const st of journeyStages()) keys.add(st.title);
   for (const l of tutorialLessons()) { keys.add(l.title); for (const s of l.steps) keys.add(s.text); }
+  for (const title of [...galleryTitles(), ...galleryColorNames()]) keys.add(title);
   ['Practice piece'].forEach((k) => keys.add(k));
   return [...keys].filter((k) => /[A-Za-z]/.test(k) && k !== 'Color Haven').sort();
 }
 
 test('every used key is translated in every locale; placeholders intact', () => {
-  assert.deepEqual(audit(JSON.parse(read('assets/strings.json')), usedKeys()), []);
+  const dir = 'assets/l10n/strings/';
+  const tables = Object.fromEntries(readdirSync(new URL(dir, ROOT)).filter((file) => file.endsWith('.json'))
+    .map((file) => [file.slice(0, -5), JSON.parse(read(dir + file))]));
+  assert.deepEqual(audit(tables, usedKeys()), []);
 });
 

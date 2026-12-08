@@ -133,7 +133,6 @@ export function initPlatform(): void {
   lastSavedAt = cur?.savedAt ?? 0;
   const d = S.docFromSave(cur?.data);
   if (d) doc = d as Doc;
-  else if (!cur) persist();
   for (const k of S.GAME_SETTING_KEYS) readSetting(k);
   store.onChange((key) => {
     if (!S.GAME_SETTING_KEYS.includes(key)) return;

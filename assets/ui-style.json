@@ -452,6 +452,16 @@
           "offset": 2
         }
       },
+      "selected": {
+        "background": "#dce9ff",
+        "border": {
+          "width": 2,
+          "color": "$focus"
+        },
+        "text": {
+          "weight": "700"
+        }
+      },
       "disabled": {
         "opacity": 0.45
       }

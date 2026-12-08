@@ -227,9 +227,15 @@ function repairTargets(targets, w, h, p, rng) {
   return targets;
 }
 
-/** Palette instance for a level, honoring the CVD-safe option. */
+/** Palette instance for a level, honoring the CVD-safe option.
+ * @param {{paletteSize: number, colors?: number[], colorNames?: string[]}} level */
 export function paletteFor(level, cvdSafe) {
-  return buildPalette(level.paletteSize, !!cvdSafe);
+  const palette = buildPalette(level.paletteSize, !!cvdSafe);
+  if (cvdSafe || !level.colors) return palette;
+  return palette.map((entry, index) => {
+    const hex = level.colors[index];
+    return { ...entry, hex, name: level.colorNames?.[index] ?? `#${hex.toString(16).padStart(6, '0').toUpperCase()}` };
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -339,11 +345,16 @@ export function dailyLevel(dateUtc) {
 /* Tutorial (Learn mode): fixed micro-levels, one rule per lesson.     */
 /* ------------------------------------------------------------------ */
 
+/** The lessons paint small hand-drawn pictures (a heart, a flower, a house); digits are color numbers. */
+function lessonPicture(level, rows) {
+  return Object.assign(level, { targets: Array.from(rows.join(''), (n) => Number(n) - 1) });
+}
+
 export function tutorialLessons() {
   return [
     {
       id: 'learn-1', title: 'Choosing a color',
-      level: generateLevel({ id: 'learn-1', seed: 'tutorial/1', tier: 1, title: 'Choosing a color', genId: 'bands' }),
+      level: lessonPicture(generateLevel({ id: 'learn-1', seed: 'tutorial/1', tier: 1, title: 'Choosing a color', genId: 'bands' }), ['33333333', '31133113', '11211111', '12111111', '11111111', '31111113', '33111133', '33311333']),
       steps: [
         { text: 'Each region has a number. Pick color 1 in the palette below.', require: { type: 'select', color: 0 } },
         { text: 'Now tap a region marked "1" to fill it.', require: { type: 'fill', color: 0 } },
@@ -353,7 +364,7 @@ export function tutorialLessons() {
     },
     {
       id: 'learn-2', title: 'Numbers and mistakes',
-      level: generateLevel({ id: 'learn-2', seed: 'tutorial/2', tier: 1, title: 'Numbers and mistakes', genId: 'sunrise' }),
+      level: lessonPicture(generateLevel({ id: 'learn-2', seed: 'tutorial/2', tier: 1, title: 'Numbers and mistakes', genId: 'sunrise' }), ['11122111', '11222211', '11221221', '11222211', '11122111', '13313111', '11333331', '11133111']),
       steps: [
         { text: 'Colors have numbers and symbols. Select color 2.', require: { type: 'select', color: 1 } },
         { text: 'Regions only accept their own number. Try filling a "1" region while 2 is selected — nothing breaks, it just explains the refusal.', require: { type: 'invalid' }, optional: true },
@@ -363,7 +374,7 @@ export function tutorialLessons() {
     },
     {
       id: 'learn-3', title: 'Finishing a piece',
-      level: generateLevel({ id: 'learn-3', seed: 'tutorial/3', tier: 1, title: 'Finishing a piece', genId: 'bloom' }),
+      level: lessonPicture(generateLevel({ id: 'learn-3', seed: 'tutorial/3', tier: 1, title: 'Finishing a piece', genId: 'bloom' }), ['33322333', '33322333', '33333333', '33311333', '33111133', '31111113', '33122133', '22222222']),
       steps: [
         { text: 'The progress bar shows how much is done. Finish this small piece any way you like.', require: { type: 'complete' } },
         { text: 'A finished piece! Scores reward accuracy and a steady pace — hints cost a little.', require: null },

@@ -58,6 +58,7 @@ export const ERR = Object.freeze({
   ALREADY_FILLED: 'already-filled',
   WRONG_COLOR: 'wrong-color',
   COLOR_DONE: 'color-complete',
+  BULK_FILL_UNAVAILABLE: 'bulk-fill-unavailable',
   BAD_COLOR: 'bad-color',
   HINTS_DISABLED: 'hints-disabled',
   UNDO_DISABLED: 'undo-disabled',
@@ -95,7 +96,7 @@ export function createGame(level, opts = {}) {
     elapsedMs: 0,
     remainingMoves: mech.moveLimit == null ? null : mech.moveLimit,
     mechanics: mech,
-    undoStack: [],          // [{cell, byHint}]
+    undoStack: [],          // [{cell, byHint} | {cells, byHint}]
     status: 'active',       // 'active' | 'ended'
     terminalReason: null,
     log: [],                // accepted commands (replay envelope core)
@@ -156,6 +157,19 @@ export function remainingByColor(state, level) {
   return rem;
 }
 
+export function unfinishedColorCells(state, level) {
+  if (state.selected == null) return [];
+  const cells = [];
+  for (let i = 0; i < level.targets.length; i++) {
+    if (!state.fills[i] && level.targets[i] === state.selected) cells.push(i);
+  }
+  return cells;
+}
+
+export function allowsColorFill(state) {
+  return state.remainingMoves == null && ['journey', 'practice', 'shelf', 'photo'].includes(state.mode);
+}
+
 /**
  * Returns the compact legal-action summary used by play, hints and tutorials.
  * { active, selectable:[bool], fillableFor:[int per color], canUndo, canHint,
@@ -197,7 +211,7 @@ export function explainFill(state, level, cell) {
 function cloneState(s) {
   return Object.assign({}, s, {
     fills: s.fills.slice(),
-    undoStack: s.undoStack.map(e => ({ cell: e.cell, byHint: e.byHint })),
+    undoStack: s.undoStack.slice(),
     log: s.log.slice(),
     seenIds: s.seenIds.slice(),
     mechanics: Object.assign({}, s.mechanics),
@@ -278,6 +292,22 @@ export function applyCommand(state, level, cmd) {
       return { ok: true, state: s, events };
     }
 
+    case 'fill-color': {
+      if (s.status !== 'active') return fail(ERR.GAME_OVER);
+      if (!allowsColorFill(s)) return fail(ERR.BULK_FILL_UNAVAILABLE);
+      if (s.selected == null) return fail(ERR.NO_SELECTION);
+      const cells = unfinishedColorCells(s, level);
+      if (!cells.length) return fail(ERR.COLOR_DONE);
+      for (const cell of cells) s.fills[cell] = 1;
+      s.filled += cells.length;
+      s.moves += 1;
+      s.undoStack.push({ cells: cells.slice(), byHint: false });
+      accept();
+      events.push({ type: 'fill-color', cells, color: s.selected });
+      checkCompletion(s, level, events);
+      return { ok: true, state: s, events };
+    }
+
     case 'undo': {
       if (s.status !== 'active') return fail(ERR.GAME_OVER);
       if (!s.mechanics.undo) return fail(ERR.UNDO_DISABLED);
@@ -288,11 +318,12 @@ export function applyCommand(state, level, cmd) {
       }
       if (idx < 0) return fail(ERR.NOTHING_TO_UNDO);
       const entry = s.undoStack.splice(idx, 1)[0];
-      s.fills[entry.cell] = 0;
-      s.filled -= 1;
+      const cells = entry.cells || [entry.cell];
+      for (const cell of cells) s.fills[cell] = 0;
+      s.filled -= cells.length;
       s.undos += 1;
       accept();
-      events.push({ type: 'undo', cell: entry.cell });
+      events.push(entry.cells ? { type: 'undo', cells: cells.slice() } : { type: 'undo', cell: entry.cell });
       return { ok: true, state: s, events };
     }
 

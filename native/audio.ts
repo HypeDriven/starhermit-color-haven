@@ -53,10 +53,10 @@ let captionFn: ((text: string) => void) | null = null;
 export function onCaption(fn: (text: string) => void): void { captionFn = fn; }
 
 /** Plays an event's sample (one of its bank's variants); unknown or still-loading samples are silent. */
-export function play(event: string): void {
+export function play(event: string, pitch = 1): void {
   const cap = CAPTIONS[event];
   if (cap && captionFn) captionFn(cap);
-  try { banks.get(event)?.play(); }
+  try { banks.get(event)?.play({ pitch }); }
   catch { /* the mixer is full this frame: skip it */ }
 }
 

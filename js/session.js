@@ -77,6 +77,7 @@ export class GameSession {
 
   selectColor(color) { return this.dispatch('select', { color }); }
   fillCell(cell) { return this.dispatch('fill', { cell }); }
+  fillSelectedColor() { return this.dispatch('fill-color'); }
   undo() { return this.dispatch('undo'); }
   hint() { return this.dispatch('hint'); }
 

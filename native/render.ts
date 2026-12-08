@@ -26,20 +26,21 @@ import {
 } from "starhermit:scene";
 import { GPUParticleEmitter } from "starhermit:particles";
 import { createRandom } from "starhermit:engine";
-import { OffscreenCanvas } from "starhermit:canvas";
+import { OffscreenCanvas, type OffscreenCanvasRenderingContext2D } from "starhermit:canvas";
 import type { Look } from "./quality.ts";
 import { symbolCanvas, symbolsReady } from "./symbols.ts";
+import type { AlbumPiece } from "../js/album.js";
 
 const PI = Math.PI;
 /* Authored framing constants (js/render.js CAMERA and TILE). */
 const CAMERA = { TILT_DEG: 52, DIST_SCALE: 1.55, VIEW_MARGIN: 1.08 };
 const TILE = { GAP: 0.06, HEIGHT: 0.16, LAYER_STEP: 0.05, FILL_LIFT: 0.06 };
 
-export interface Level { id: string; w: number; h: number; targets: number[]; paletteSize: number }
+export interface Level { id: string; w: number; h: number; targets: number[]; paletteSize: number; details?: Record<number, string> }
 export interface PaletteEntry { i: number; hex: number; name: string; symbol: string }
 export interface Theme { id: string; bg: number; table: number; frame: number; paper: number; light: number; accent: number }
 export interface BoardState { fills: number[]; selected: number | null; status: string }
-export interface Ev { type: string; cell?: number }
+export interface Ev { type: string; cell?: number; cells?: number[] }
 
 const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
 renderer.toneMapping = ACESFilmicToneMapping;
@@ -254,19 +255,19 @@ export function buildBoard(level: Level, palette: PaletteEntry[], theme: Theme):
   tiles.receiveShadow = true;
   tiles.instanceMatrix.setUsage(DynamicDrawUsage);
   g.add(tiles);
-  const paper = new Color(theme.paper);
   for (let i = 0; i < n; i++) {
     const { x, y } = cellXY(i, w);
     tmpM.makeTranslation(x - (w - 1) / 2, level.targets[i]! * TILE.LAYER_STEP, y - (h - 1) / 2);
     tiles.setMatrixAt(i, tmpM);
-    tiles.setColorAt(i, paper);
+    tiles.setColorAt(i, previewColor(theme.paper, palette[level.targets[i]!]!.hex));
   }
   tiles.instanceMatrix.needsUpdate = true;
   if (tiles.instanceColor) tiles.instanceColor.needsUpdate = true;
 
   // Number overlay: one transparent plane with a canvas texture.
-  const px = Math.min(2048, Math.max(512, look.budget.overlayCell * w));
-  const canvas = new OffscreenCanvas(px, px);
+  const longEdge = Math.max(w, h);
+  const cellPixels = Math.min(Math.floor(2048 / longEdge), Math.max(Math.ceil(512 / longEdge), look.budget.overlayCell));
+  const canvas = new OffscreenCanvas(cellPixels * w, cellPixels * h);
   const otex = new CanvasTexture(canvas);
   otex.colorSpace = SRGBColorSpace;
   otex.anisotropy = 4;
@@ -354,20 +355,27 @@ function fitShadow(): void {
 
 // -- camera and playfield -------------------------------------------------------------------
 let view = { x: 0, y: 0, w: 1, h: 1, W: 1, H: 1 };
+let zoom = 1;
+let viewX = 0, viewY = 0;
+let fitWidth = 1, fitHeight = 1;
+let marked = false;
+const tilt = CAMERA.TILT_DEG * PI / 180;
+
 function frameCamera(): void {
   const b = board;
   const w = b ? b.level.w : 8, h = b ? b.level.h : 8;
   const dist = Math.hypot(w, h) * CAMERA.DIST_SCALE;
-  const tilt = (CAMERA.TILT_DEG * PI) / 180;
   camera.position.set(0, Math.sin(tilt) * dist, Math.cos(tilt) * dist);
   camera.lookAt(new Vector3(0, 0, 0));
   camera.near = 0.1;
   camera.far = dist * 3 + 20;
   const span = (Math.max(w, h) / 2) * CAMERA.VIEW_MARGIN;
   const aspect = view.w / view.h;
-  let hw: number, hh: number;
-  if (aspect >= 1) { hh = span; hw = span * aspect; } else { hw = span; hh = span / aspect; }
-  camera.left = -hw; camera.right = hw; camera.top = hh; camera.bottom = -hh;
+  fitWidth = span * Math.max(1, aspect);
+  fitHeight = span * Math.max(1, 1 / aspect);
+  const hw = fitWidth / zoom, hh = fitHeight / zoom;
+  camera.left = viewX - hw; camera.right = viewX + hw;
+  camera.top = viewY + hh; camera.bottom = viewY - hh;
   camera.setViewOffset(view.w, view.h, -view.x, -view.y, view.W, view.H);
   camera.updateProjectionMatrix();
 }
@@ -378,8 +386,49 @@ export function setPlayfield(x: number, y: number, w: number, h: number, W: numb
   view = next;
   frameCamera();
 }
-/** Re-center (the C key): the authored framing again (the board always fits; nothing pans). */
-export function resetCamera(): void { frameCamera(); }
+/** Re-center (the C key): fit the whole sheet and discard any pan. */
+export function resetCamera(): void { zoom = 1; viewX = 0; viewY = 0; frameCamera(); }
+
+export function insidePlayfield(x: number, y: number): boolean {
+  return x >= view.x && y >= view.y && x < view.x + view.w && y < view.y + view.h;
+}
+
+function clampView(): void {
+  const w = board?.level.w ?? 8, h = board?.level.h ?? 8;
+  const x = w / 2, y = h / 2 * Math.sin(tilt);
+  viewX = Math.max(-x, Math.min(x, viewX));
+  viewY = Math.max(-y, Math.min(y, viewY));
+}
+
+/** Keep the paper under the old midpoint anchored under the new midpoint. */
+export function moveCamera(fromX: number, fromY: number, toX: number, toY: number, scale = 1): void {
+  const nextZoom = Math.max(1, Math.min(4, zoom * scale));
+  if (nextZoom === 1) {
+    if (zoom > 1) resetCamera();
+    return;
+  }
+  const x = view.x + view.w / 2, y = view.y + view.h / 2;
+  viewX += 2 * fitWidth / view.w * ((fromX - x) / zoom - (toX - x) / nextZoom);
+  viewY += 2 * fitHeight / view.h * ((y - fromY) / zoom - (y - toY) / nextZoom);
+  zoom = nextZoom;
+  clampView();
+  setHover(-1);
+  frameCamera();
+}
+
+export function revealCell(cell: number): void {
+  if (!board || zoom === 1) return;
+  const { w, h } = board.level;
+  const { x, y } = cellXY(cell, w);
+  viewX = x - (w - 1) / 2;
+  viewY = ((h - 1) / 2 - y) * Math.sin(tilt);
+  frameCamera();
+}
+
+export function setMarked(on: boolean): void {
+  marked = on;
+  if (board && lastState) drawNumbers(lastState);
+}
 /** Whether the board draws (only in a round: the title sits on its own art). */
 export function setActive(on: boolean): void { renderer.camera = on ? camera : null; }
 
@@ -389,7 +438,7 @@ const hit = new Vector3();
 /** The cell under a window pixel, or −1 (js/render.js pick: the board plane at y = 0). */
 export function pick(x: number, y: number): number {
   const b = board;
-  if (!b || !renderer.camera || x < view.x || y < view.y || x > view.x + view.w || y > view.y + view.h) return -1;
+  if (!b || !renderer.camera || !insidePlayfield(x, y)) return -1;
   ray.setFromCamera(pointerToNdc(x, y), camera);
   if (!ray.ray.intersectPlane(ground, hit)) return -1;
   const cx = Math.round(hit.x + (b.level.w - 1) / 2);
@@ -404,9 +453,9 @@ export function syncState(state: BoardState, events: Ev[] = []): void {
   const b = board;
   lastState = state;
   if (!b) return;
-  const paper = new Color(b.theme.paper);
   for (let i = 0; i < b.level.targets.length; i++) {
-    b.tiles.setColorAt(i, state.fills[i] ? tmpC.set(b.palette[b.level.targets[i]!]!.hex) : paper);
+    const hex = b.palette[b.level.targets[i]!]!.hex;
+    b.tiles.setColorAt(i, state.fills[i] ? tmpC.set(hex) : previewColor(b.theme.paper, hex));
     setTileFinal(i, state);
   }
   if (b.tiles.instanceColor) b.tiles.instanceColor.needsUpdate = true;
@@ -414,11 +463,41 @@ export function syncState(state: BoardState, events: Ev[] = []): void {
   drawNumbers(state);
   for (const ev of events) {
     if ((ev.type === "fill" || ev.type === "hint") && ev.cell != null) animateFill(ev.cell);
+    if (ev.type === "fill-color") for (const cell of ev.cells?.slice(0, 8) ?? []) animateFill(cell);
     if (ev.type === "undo" && ev.cell != null && !reducedMotion) spawnPuff(ev.cell, 4);
     if (ev.type === "invalid" && ev.cell != null) animateInvalid(ev.cell);
     if (ev.type === "complete") celebrate();
   }
+  // A color just finished: its regions hop in a ripple.
+  const done = events.find((ev) => ev.type === "fill" || ev.type === "hint" || ev.type === "fill-color");
+  const first = done?.cell ?? done?.cells?.[0];
+  if (first != null && !events.some((ev) => ev.type === "complete")) {
+    const color = b.level.targets[first];
+    if (b.level.targets.every((t, i) => t !== color || state.fills[i])) ripple((i) => b.level.targets[i] === color);
+  }
   updateMarkers(state);
+}
+/** An unfilled region: paper faintly tinted with its color, so the finished picture can be glimpsed. */
+function previewColor(paper: number, hex: number): Color { return tmpC.set(paper).lerp(new Color(hex), 0.16); }
+/** Filled tiles for which `which` holds hop one after another, sweeping from the top-left corner. */
+function ripple(which: (cell: number) => boolean): void {
+  const b = board;
+  if (!b || reducedMotion) return;
+  const span = Math.max(1, b.level.w + b.level.h - 2);
+  for (let i = 0; i < b.level.targets.length; i++) {
+    if (!which(i)) continue;
+    const { x, y } = cellXY(i, b.level.w);
+    const base = b.level.targets[i]! * TILE.LAYER_STEP + TILE.FILL_LIFT;
+    anims = anims.filter((a) => a.cell !== i);
+    anims.push({
+      cell: i, t: -0.6 * (x + y) / span, dur: 0.35,
+      step: (t) => {
+        tmpM.makeTranslation(x - (b.level.w - 1) / 2, base + Math.sin(t * PI) * 0.3, y - (b.level.h - 1) / 2);
+        b.tiles.setMatrixAt(i, tmpM);
+        b.tiles.instanceMatrix.needsUpdate = true;
+      },
+    });
+  }
 }
 function setTileFinal(i: number, state: BoardState): void {
   const b = board!;
@@ -463,6 +542,7 @@ function animateInvalid(cell: number): void {
 function celebrate(): void {
   const b = board;
   if (!b || reducedMotion) return;
+  ripple(() => true);
   for (let k = 0; k < 6; k++) spawnPuff(Math.floor(Math.random() * b.level.targets.length), 24);
 }
 function spawnPuff(cell: number, count: number): void {
@@ -524,25 +604,80 @@ function drawNumbers(state: BoardState): void {
   ctx.textBaseline = "middle";
   for (let i = 0; i < level.targets.length; i++) {
     const f = state.fills[i] ? 1 : 0;
-    if (b.drawn[i] === f) continue;
-    b.drawn[i] = f;
+    const t = level.targets[i]!;
+    const outline = marked && !f && t === state.selected;
+    const appearance = outline ? 2 : f;
+    if (b.drawn[i] === appearance) continue;
+    b.drawn[i] = appearance;
     dirty = true;
     const { x, y } = cellXY(i, w);
     const cx = (x + 0.5) * cellPx, cy = (y + 0.5) * cellPx;
-    const t = level.targets[i]!;
     ctx.clearRect(x * cellPx, y * cellPx, cellPx, cellPx);
     if (!f) {
+      if (outline) {
+        const side = cellPx * 0.84;
+        ctx.fillStyle = "rgba(255,204,94,0.28)";
+        ctx.fillRect(cx - side / 2, cy - side / 2, side, side);
+        ctx.strokeStyle = "rgba(103,54,26,0.95)";
+        ctx.lineWidth = Math.max(2, cellPx * 0.045);
+        ctx.strokeRect(cx - side / 2, cy - side / 2, side, side);
+      }
       // The browser build re-weighted dark ink for its linear-light post chain so the numbers kept their
       // weight; here the ink is drawn fully opaque and a step bolder for the same effect.
       ctx.fillStyle = "rgb(70,58,48)";
       ctx.font = __l10nCanvasFont(`700 ${cellPx * 0.42}px sans-serif`);
       ctx.fillText(String(t + 1), cx, cy - cellPx * 0.1);
       symbolCanvas(ctx, palette[t]!.i, cx, cy + cellPx * 0.26, cellPx * 0.085, "rgba(70,58,48,0.7)");
+    } else if (level.details?.[i]) {
+      drawPaperDetail(ctx, level.details[i]!, cx, cy, cellPx);
     } else {
-      symbolCanvas(ctx, palette[t]!.i, cx, cy, cellPx * 0.13, "rgba(255,255,255,0.35)");
+      symbolCanvas(ctx, palette[t]!.i, cx, cy, cellPx * 0.1, "rgba(255,255,255,0.25)");
     }
   }
   if (dirty) b.tex.needsUpdate = true;
+}
+
+function drawPaperDetail(ctx: OffscreenCanvasRenderingContext2D, motif: string, x: number, y: number, size: number): void {
+  ctx.fillStyle = "rgba(53,38,37,0.85)";
+  ctx.strokeStyle = "rgba(255,255,242,0.85)";
+  ctx.lineWidth = Math.max(2, size * 0.04);
+  ctx.beginPath();
+  if (motif === "eye") {
+    ctx.ellipse(x, y, size * .14, size * .16, 0, 0, 2 * PI);
+    ctx.fill();
+    ctx.stroke();
+  } else if (motif === "rings") {
+    ctx.ellipse(x, y, size * .3, size * .19, 0, 0, 2 * PI);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(x, y, size * .15, size * .08, 0, 0, 2 * PI);
+    ctx.stroke();
+  } else {
+    ctx.moveTo(x, y - size * .31);
+    ctx.quadraticCurveTo(x + size * .04, y - size * .04, x + size * .25, y);
+    ctx.quadraticCurveTo(x + size * .04, y + size * .04, x, y + size * .31);
+    ctx.quadraticCurveTo(x - size * .04, y + size * .04, x - size * .25, y);
+    ctx.quadraticCurveTo(x - size * .04, y - size * .04, x, y - size * .31);
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
+export function makeExhibitTexture(piece: AlbumPiece): CanvasTexture {
+  const size = 24;
+  const canvas = new OffscreenCanvas(piece.width * size, piece.height * size);
+  const ctx = canvas.getContext("2d");
+  for (let i = 0; i < piece.regions.length; i++) {
+    const hex = piece.colors[Number(piece.regions[i])] ?? 0xffffff;
+    const x = i % piece.width * size, y = Math.floor(i / piece.width) * size;
+    ctx.fillStyle = `#${hex.toString(16).padStart(6, "0")}`;
+    ctx.fillRect(x, y, size, size);
+    const motif = piece.details?.[i];
+    if (motif) drawPaperDetail(ctx, motif, x + size / 2, y + size / 2, size);
+  }
+  const picture = new CanvasTexture(canvas);
+  picture.colorSpace = SRGBColorSpace;
+  return picture;
 }
 
 // -- the look ---------------------------------------------------------------------------------
@@ -619,7 +754,7 @@ export function update(dtIn: number): void {
   for (let i = anims.length - 1; i >= 0; i--) {
     const a = anims[i]!;
     a.t += dt;
-    const t01 = Math.min(1, a.t / a.dur);
+    const t01 = Math.max(0, Math.min(1, a.t / a.dur));
     a.step(t01);
     if (t01 >= 1) anims.splice(i, 1);
   }

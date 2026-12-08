@@ -32,21 +32,25 @@ import { openLocalizedOptions as __l10nOptions } from "./l10n/menu.ts";
 // (≤ 500 px tall: narrow rails, the coach banner docked left of the board);
 // the left-handed setting reverses the tray.
 import { frame } from "starhermit:engine";
-import { bindingLabel, requestRebind } from "starhermit:input";
+import { bindingLabel, primaryPointer, requestRebind } from "starhermit:input";
 import * as draw from "starhermit:draw";
 import * as ui from "starhermit:ui";
 import { TextureLoader, type Texture } from "starhermit:scene";
-import { listLegalActions } from "../js/rules.js";
+import { allowsColorFill, listLegalActions } from "../js/rules.js";
 import { TIERS, tierSpec } from "../js/content.js";
+import { artShelfTitle, galleryLevel, galleryPieces } from "../js/gallery.js";
+import { albumPiece } from "../js/album.js";
 import * as S from "../js/store.js";
 import { pt, tr } from "./i18n.ts";
 import * as platform from "./platform.ts";
 import * as render from "./render.ts";
 import {
-  app, boardId, closeOverlay, copyInvite, doHint, doUndo, formatMs, leaveRound, level, levelTitle, mode, modeLabel,
-  openMode, openOverlay, palette, pauseGame, play, progress, ranked, readSnapshot, recenter, replayTutorial, restartRound,
-  resultsNext, resumeGame, resumeSnapshot, selectColor, session, settings, showBoard, signIn, startFromSetup, startJourneyStage,
-  today, toTitle, topOverlay, uiTick, type Mode,
+  app, availableShelves, boardId, choosePhoto, closeOverlay, copyInvite, doFillSelectedColor, doHint, doUndo, formatMs, leaveRound, level, levelTitle, mode, modeLabel,
+  nextColorRegion, numberMarked,
+  openMode, openOverlay, openStudio, palette, paletteName, pauseGame, play, progress, ranked, readSnapshot, recenter, replayTutorial, restartRound,
+  resultsNext, resumeGame, resumeSnapshot, selectColor, session, settings, showBoard, showExhibit, signIn, startFromSetup, startJourneyStage,
+  startPictureOfDay, startShelfPiece,
+  today, toTitle, toggleNumberMark, topOverlay, uiTick, type Mode,
 } from "./main.ts";
 import { PAPER } from "./style.ts";
 import { symbolDraw } from "./symbols.ts";
@@ -309,6 +313,10 @@ function titleScreen(L: Layout): void {
       }
     }, { spacing: gap, width: w });
     const nav: Btn[] = [
+      { id: "btn-subject-shelves", text: tr("Subject shelves"), act: () => openMode("shelf") },
+      { id: "btn-picture-of-the-day", text: tr("Picture of the day"), act: startPictureOfDay },
+      { id: "btn-studio", text: tr("Studio albums"), act: openStudio },
+      { id: "btn-photo-to-paper", text: tr("Photo to paper"), act: () => openMode("photo") },
       { id: "btn-title-settings", text: tr("Settings"), style: ["btn", "btn-ghost"], act: () => { uiTick(); openOverlay("settings", "btn-settings-close"); } },
       { id: "btn-title-help", text: tr("Help"), style: ["btn", "btn-ghost"], act: () => { uiTick(); openOverlay("help", "btn-help-close"); } },
     ];
@@ -368,17 +376,18 @@ function sessionCard(w: number, tight: boolean): void {
     statRow("stat-hints", tr("Hints"), String(st.hints), inner);
   }, tight);
 }
-function actionsCard(w: number, tight: boolean, oneColumn: boolean): void {
+function actionsCard(w: number, tight: boolean, oneColumn: boolean, compact = false): void {
   const st = session!.state;
   const over = st.status !== "active";
+  const key = (action: string): string | null => compact || primaryPointer() === "coarse" ? null : kbd(action);
   const acts: { id: string; text: string; key: string | null; disabled: boolean; act: () => void }[] = [
-    { id: "btn-undo", text: tr("Undo"), key: kbd("undo"), disabled: !st.mechanics.undo || over, act: doUndo },
-    { id: "btn-hint", text: tr("Hint"), key: kbd("hint"), disabled: !st.mechanics.hints || over, act: doHint },
-    { id: "btn-camera", text: tr("Re-center"), key: kbd("recenter"), disabled: false, act: recenter },
+    { id: "btn-undo", text: tr("Undo"), key: key("undo"), disabled: !st.mechanics.undo || over, act: doUndo },
+    { id: "btn-hint", text: tr("Hint"), key: key("hint"), disabled: !st.mechanics.hints || over, act: doHint },
+    { id: "btn-camera", text: tr("Re-center"), key: key("recenter"), disabled: false, act: recenter },
     { id: "btn-restart", text: tr("Restart"), key: null, disabled: false, act: restartRound },
   ];
   card("actions-card", w, (inner) => {
-    para(upper(tr("Actions")), inner, "card-h");
+    if (!compact) para(upper(tr("Actions")), inner, "card-h");
     const gap = 7;
     // Two columns while every label fits beside its key, else one (as the short-landscape rail).
     const need = Math.max(...acts.map((a) => textWidth(a.text, "act-btn", "button") + (a.key ? textWidth(a.key, "kbd") + 10 : 0)));
@@ -427,11 +436,12 @@ function topbar(L: Layout): number {
           draw.rect(rc.x, rc.y + hh, rc.width * 0.1, hh - rc.height * 0.1, "#5f9e52");
         },
       });
-      if (!L.shortLand) ui.style(__l10nStyle("brand-name")).label("Color Haven");
+      if (!L.shortLand && !L.phone) ui.style(__l10nStyle("brand-name")).label("Color Haven");
     }, { spacing: 8, align: "center" });
     if (!L.phone) {
       ui.spacer();
-      const status = `${modeLabel(mode)} — ${levelTitle(level)}`;
+      const title = levelTitle(level), kind = modeLabel(mode);
+      const status = title.startsWith(kind) ? title : `${kind} — ${title}`;
       const top = ["btn", "btn-ghost", "btn-top"];
       const actW = [tr("Help"), tr("Settings"), tr("Pause")].reduce((a, t) => a + buttonWidth(t, top) + 6, 0);
       const room = L.lw - 28 - (L.shortLand ? 19 : 27 + textWidth("Color Haven", "brand-name")) - actW - 40;
@@ -455,7 +465,7 @@ function paletteButton(i: number, bw: number, remaining: number[]): void {
   const sel = st.selected === i;
   const left = remaining[i]!;
   const done = left === 0;
-  const label = tr(left === 1 ? "Color {n}, {name}, {left} region left" : "Color {n}, {name}, {left} regions left", { n: i + 1, name: tr(p.name), left });
+  const label = tr(left === 1 ? "Color {n}, {name}, {left} region left" : "Color {n}, {name}, {left} regions left", { n: i + 1, name: paletteName(p.name), left });
   const r = ui.id(`pal-${i + 1}`).widget(label, {
     role: "button", size: { width: bw, height: TRAY.h }, disabled: done, checked: sel,
     draw: (rc, s) => {
@@ -489,13 +499,31 @@ function tray(L: Layout): number {
   const n = palette.length;
   let bw = L.phone ? TRAY.wPhone : TRAY.w;
   const avail = L.lw - 26;
-  if (n * bw + (n - 1) * TRAY.gap > avail) bw = Math.max(40, (avail - (n - 1) * TRAY.gap) / n);
+  const gap = n * bw + (n - 1) * TRAY.gap > avail ? 4 : TRAY.gap;
+  const rowSize = Math.max(1, Math.min(n, Math.floor((avail + gap) / (40 + gap))));
+  bw = Math.min(bw, (avail - (rowSize - 1) * gap) / rowSize);
   const order = Array.from({ length: n }, (_, i) => i);
   if (settings.leftHanded) order.reverse();
-  const r = ui.place("palette-tray", { anchor: "bottom-start", x: 0, y: 0 }, () => {
-    ui.row("palette-row", () => { for (const i of order) paletteButton(i, bw, remaining); }, { spacing: TRAY.gap, justify: "center", width: L.lw - 26 });
+  const gapBelow = L.phone ? Math.max(0, 24 - 9 - frame().safeArea.bottom / L.sc) : 0;
+  const r = ui.place("palette-tray", { anchor: "bottom-start", x: 0, y: gapBelow }, () => {
+    ui.column("palette-tools", () => {
+      for (let start = 0; start < n; start += rowSize) {
+        ui.row(`palette-row-${start}`, () => {
+          for (const i of order.slice(start, start + rowSize)) paletteButton(i, bw, remaining);
+        }, { spacing: gap, justify: "center", width: avail });
+      }
+      const ready = st.status === "active" && st.selected !== null && (remaining[st.selected] ?? 0) > 0;
+      if (mode === "learn") return;
+      const tools: Btn[] = [
+        { id: "btn-mark-number", text: tr("Mark this number"), style: ["act-btn"], selected: numberMarked,
+          disabled: !ready && !numberMarked, act: toggleNumberMark },
+      ];
+      tools.push({ id: "btn-next-region", text: tr("Next region"), style: ["act-btn"], disabled: !ready, act: nextColorRegion });
+      if (allowsColorFill(st)) tools.push({ id: "btn-fill-this-color", text: tr("Fill this number"), style: ["act-btn"], disabled: !ready, act: doFillSelectedColor });
+      flow("color-tools", tools, avail, "center", 6);
+    }, { width: avail, spacing: 6, align: "center" });
   }, { style: "tray", width: L.lw });
-  return r.height / L.sc;
+  return r.height / L.sc + gapBelow;
 }
 
 /** The coach banner (a button while it waits on a tap): returns its height. */
@@ -544,7 +572,7 @@ function gameScreen(L: Layout): void {
   } else if (L.phone) {
     const t = ui.place("rail-top", { anchor: "top-start", x: pad, y: y0 }, () => objectiveCard(L.lw - 2 * pad, true), { width: L.lw - 2 * pad });
     y0 += t.height / sc + gap;
-    const b = ui.place("rail-bottom", { anchor: "bottom-start", x: pad, y: trayH + pad }, () => actionsCard(L.lw - 2 * pad, true, false), { width: L.lw - 2 * pad });
+    const b = ui.place("rail-bottom", { anchor: "bottom-start", x: pad, y: trayH + pad }, () => actionsCard(L.lw - 2 * pad, true, false, true), { width: L.lw - 2 * pad });
     y1 -= b.height / sc + gap;
   } else {
     // Stacked: the four cards in rows under the board (CSS flex-wrap at 14rem).
@@ -621,6 +649,10 @@ function dialogFrame(label: string, L: Layout, maxW: number, build: (w: number) 
 }
 function overlays(L: Layout): void {
   const o = topOverlay();
+  if (o !== "exhibit" && o !== "results" && exhibitTexture) {
+    exhibitTexture.texture.dispose();
+    exhibitTexture = null;
+  }
   if (!o) return; // input reaches only the innermost; the outer one shows again when it closes
   switch (o) {
     case "setup": setupDialog(L); break;
@@ -630,7 +662,106 @@ function overlays(L: Layout): void {
     case "settings": settingsDialog(L); break;
     case "help": helpDialog(L); break;
     case "scores": scoresDialog(L); break;
+    case "shelves": shelvesDialog(L); break;
+    case "albums": albumsDialog(L); break;
+    case "exhibit": exhibitDialog(L); break;
+    case "photo": photoDialog(L); break;
   }
+}
+
+function subjectTitle(id: string): string {
+  if (id === "patterns") return tr("Patterns");
+  if (id === "calendar") return tr("Calendar");
+  if (id === "photos") return tr("Photos");
+  return tr(artShelfTitle(id) ?? id);
+}
+
+const thumbnails = new Map<string, Texture | null>();
+function thumbnail(id: string): Texture | null {
+  let art = thumbnails.get(id);
+  if (art === undefined) {
+    const level = galleryLevel(id);
+    art = level ? render.makeExhibitTexture(albumPiece(level, 0, "", false)) : null;
+    thumbnails.set(id, art);
+  }
+  return art;
+}
+
+function shelvesDialog(L: Layout): void {
+  const open = availableShelves();
+  const active = open.find((shelf) => shelf.id === app.shelf) ?? open[0]!;
+  dialogFrame("overlay-shelves", L, 580, (w) => {
+    heading("h1", tr("Subject shelves"), w);
+    flow("shelf-tabs", open.map((shelf) => ({
+      id: `shelf-${shelf.id}`, text: subjectTitle(shelf.id), selected: active.id === shelf.id,
+      act: () => { uiTick(); app.shelf = shelf.id; },
+    })), w, "start");
+    // Each picture shows its finished art, so the reward is chosen by sight.
+    for (const piece of galleryPieces(active.id)) {
+      const art = thumbnail(piece.id);
+      ui.row(`piece-row-${piece.id}`, () => {
+        if (art) ui.id(`art-${piece.id}`).image(tr(piece.title), art, { width: 56, height: 56 });
+        button({ id: `piece-${piece.id}`, text: tr(piece.title), act: () => startShelfPiece(piece.id) }, art ? w - 66 : w);
+      }, { width: w, spacing: 10 });
+    }
+  }, (w) => button({ id: "btn-shelves-close", text: tr("Close"), act: () => closeOverlay("shelves") }, w));
+}
+
+function albumsDialog(L: Layout): void {
+  const albums = app.albums;
+  const active = albums.find((album) => album.subject === app.albumSubject) ?? albums[0];
+  dialogFrame("overlay-albums", L, 580, (w) => {
+    heading("h1", tr("Studio albums"), w);
+    const count = albums.reduce((sum, album) => sum + album.pages.length, 0);
+    const time = albums.reduce((sum, album) => sum + album.elapsedMs, 0);
+    para(tr("Pictures finished: {n} · Coloring time: {time}", { n: count, time: formatMs(time) }), w);
+    if (!active) { para(tr("Finish a picture to start an album."), w); return; }
+    flow("album-tabs", albums.map((album) => ({
+      id: `album-${album.subject}`, text: subjectTitle(album.subject), selected: active.subject === album.subject,
+      act: () => { uiTick(); app.albumSubject = album.subject; },
+    })), w, "start");
+    para(tr("Pictures finished: {n} · Coloring time: {time}", { n: active.pages.length, time: formatMs(active.elapsedMs) }), w, "small");
+    for (const piece of active.pages) button({
+      id: `exhibit-${piece.id}-${piece.width}`, text: levelTitle(piece), act: () => showExhibit(piece),
+    }, w);
+  }, (w) => button({ id: "btn-albums-close", text: tr("Close"), act: () => closeOverlay("albums") }, w));
+}
+
+function photoDialog(L: Layout): void {
+  dialogFrame("overlay-photo", L, 480, (w) => {
+    heading("h1", tr("Photo to paper"), w);
+    para(tr("Maximum colors"), w);
+    flow("photo-colors", [3, 4, 5, 6, 7, 8].map((count) => ({
+      id: `photo-colors-${count}`, text: String(count), selected: app.photoColors === count, disabled: app.importingPhoto,
+      act: () => { uiTick(); app.photoColors = count; },
+    })), w, "start", 6);
+    para(tr("Your photo stays on this device."), w, "small");
+  }, (w) => flow("photo-actions", [
+    { id: "btn-photo-choose", text: app.importingPhoto ? tr("Opening photo…") : tr("Choose a photo"), disabled: app.importingPhoto, act: () => { void choosePhoto(); } },
+    { id: "btn-photo-close", text: tr("Close"), act: () => closeOverlay("photo") },
+  ], w));
+}
+
+let exhibitTexture: { piece: NonNullable<typeof app.exhibit>; texture: Texture } | null = null;
+function paperImage(piece: NonNullable<typeof app.exhibit>): Texture {
+  if (exhibitTexture?.piece !== piece) {
+    exhibitTexture?.texture.dispose();
+    exhibitTexture = { piece, texture: render.makeExhibitTexture(piece) };
+  }
+  return exhibitTexture.texture;
+}
+function exhibitDialog(L: Layout): void {
+  const piece = app.exhibit;
+  if (!piece) return;
+  const texture = paperImage(piece);
+  dialogFrame("overlay-exhibit", L, 540, (w) => {
+    const name = levelTitle(piece);
+    heading("h1", name, w);
+    if (piece.elapsedMs != null) para(tr("Coloring time: {time}", { time: formatMs(piece.elapsedMs) }), w);
+    const width = Math.min(w, Math.max(90, L.lh * 0.48));
+    const height = width * piece.height / piece.width;
+    ui.id("exhibit-paper").image(name, texture, { width, height });
+  }, (w) => button({ id: "btn-exhibit-back", text: tr("Back"), act: () => closeOverlay("exhibit") }, w));
 }
 function facts(rows: [string, string][], w: number): void {
   ui.column("setup-facts", () => {
@@ -752,8 +883,15 @@ function resultsDialog(L: Layout): void {
   const complete = st.terminalReason === "completed";
   dialogFrame("overlay-results", L, 544, (w) => {
     heading("h1", complete ? tr("Illustration complete") : tr("Round over"), w, "results-h");
-    para(`${levelTitle(r.level)} · ${modeLabel(r.mode)}` + (complete ? " · " + tr("finished in {time}", { time: formatMs(st.elapsedMs) }) : " · " + tr("moves exhausted")), w, "muted", "results-sub");
-    if (complete && resultsArt && L.lh > 500) art("results-art", resultsArt, w, Math.min(176, L.lh * (L.phone ? 0.14 : 0.24), w / 2.6));
+    para((levelTitle(r.level).startsWith(modeLabel(r.mode)) ? levelTitle(r.level) : `${levelTitle(r.level)} · ${modeLabel(r.mode)}`) + (complete ? " · " + tr("finished in {time}", { time: formatMs(st.elapsedMs) }) : " · " + tr("moves exhausted")), w, "muted", "results-sub");
+    if (r.picture) {
+      const texture = paperImage(r.picture);
+      const aspect = r.picture.width / r.picture.height;
+      const height = Math.min(160, L.lh * 0.2, w / aspect);
+      ui.row("results-picture-row", () => {
+        ui.id("results-picture").image(levelTitle(r.level), texture, { width: height * aspect, height });
+      }, { width: w, justify: "center" });
+    } else if (complete && resultsArt && L.lh > 500) art("results-art", resultsArt, w, Math.min(176, L.lh * (L.phone ? 0.14 : 0.24), w / 2.6));
     const rows: [string, string, number][] = [
       [tr("Regions filled"), `${st.filled} / ${st.total}`, sc.cells],
       [tr("Completion"), complete ? tr("yes") : "—", sc.completion],
@@ -847,7 +985,7 @@ function helpDialog(L: Layout): void {
     const k = kbd;
     const cards: { h: string; ps: string[]; symbols?: boolean }[] = [
       { h: tr("The loop"), ps: [tr("Pick a numbered color in the tray."), tr("Fill every region showing that number."), tr("Finish the picture — there is no timer and no way to lose.")] },
-      { h: tr("Mouse / touch"), ps: [tr("Tap a region to fill it with the selected color."), tr("Hover previews the result before you commit."), tr("Drag to pan nothing — the board always fits.")] },
+      { h: tr("Mouse / touch"), ps: [tr("Tap a region to fill it with the selected color."), tr("Hover previews the result before you commit."), tr("Drag across matching numbers to paint them in one stroke. Drag elsewhere to move a zoomed sheet.")] },
       {
         h: tr("Keyboard"), ps: [
           tr("{keys} — move between regions", { keys: `${k("left")} ${k("right")} ${k("up")} ${k("down")}` }), tr("{key} — fill focused region", { key: k("fill") }),
