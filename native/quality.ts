@@ -9,7 +9,7 @@
 // particle budget against the tier's anchor level (quantum, molecular,
 // terrestrial, galactic), at most four times the tier's budget. The game
 // sets the shadow-map size itself: at engine.minor 23 and up the runtime
-// keeps a light's mapSize whatever the level. On API 1.70, the level supplies
+// keeps a light's mapSize whatever the level. On API 1.71, the level supplies
 // the effect ceilings and the runtime applies the player's Custom reductions,
 // the device-capped GPU effect budget, and the Auto or Custom render scale.
 import { levelSettings, type GraphicsLevel, type LevelSettings, type QualityTier } from "starhermit:engine";
